@@ -1,0 +1,63 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP if present
+        shell: pwsh
+        run: |
+          $zips = Get-ChildItem -Path . -Recurse -Filter "*.zip" -ErrorAction SilentlyContinue
+          foreach ($z in $zips) {
+            $dest = Join-Path "." ("_extracted_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+            Write-Host "Extracting $($z.FullName) -> $dest"
+            Expand-Archive -Path $z.FullName -DestinationPath $dest -Force
+          }
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python packages
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          $reqFile = Get-ChildItem -Path . -Recurse -Filter "requirements.txt" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -ne $reqFile) {
+            Write-Host "Installing from $($reqFile.FullName)"
+            pip install -r $reqFile.FullName
+          }
+          pip install pyinstaller
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          $targetScript = Get-ChildItem -Path . -Recurse -Filter "war_zone_3d.py" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $targetScript) {
+            Write-Error "war_zone_3d.py fayli ZIP ichida ham topilmadi."
+            exit 1
+          }
+          Write-Host "Building EXE from: $($targetScript.FullName)"
+          pyinstaller --noconfirm --clean --onefile --windowed --name WarZone3D $targetScript.FullName
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: WarZone3D-Windows-EXE
+          path: dist/WarZone3D.exe
+          if-no-files-found: error
